@@ -6,7 +6,14 @@ import {
   Mail,
   User,
 } from "lucide-react";
-import { lazy, memo, useEffect, useState } from "react";
+import {
+  lazy,
+  memo,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 const AboutMe = lazy(() => import("./AboutMe"));
 const Skills = lazy(() => import("./Skills"));
@@ -23,56 +30,107 @@ interface CarouselSlide {
 const CarouselContent = memo(() => {
   const [currentSlide, setCurrentSlide] = useState(0);
   const [isAutoPlaying, setIsAutoPlaying] = useState(true);
+  const [tabVisible, setTabVisible] = useState(true);
+  const [indicator, setIndicator] = useState({ left: 0, width: 0 });
+
+  const tabsRef = useRef<(HTMLButtonElement | null)[]>([]);
+  const touchStartX = useRef<number | null>(null);
 
   const slides: CarouselSlide[] = [
-    {
-      id: "about",
-      title: "About Me",
-      icon: User,
-      content: <AboutMe />,
-    },
-    {
-      id: "skills",
-      title: "Skills & Expertise",
-      icon: Code,
-      content: <Skills />,
-    },
+    { id: "about", title: "About Me", icon: User, content: <AboutMe /> },
+    { id: "skills", title: "Skills & Expertise", icon: Code, content: <Skills /> },
     {
       id: "projects",
       title: "Featured Projects",
       icon: Briefcase,
       content: <Projects />,
     },
-    {
-      id: "contact",
-      title: "Get In Touch",
-      icon: Mail,
-      content: <Contact />,
-    },
+    { id: "contact", title: "Get In Touch", icon: Mail, content: <Contact /> },
   ];
+
+  const nextSlide = useCallback(
+    () => setCurrentSlide((prev) => (prev + 1) % slides.length),
+    [slides.length]
+  );
+  const prevSlide = useCallback(
+    () => setCurrentSlide((prev) => (prev - 1 + slides.length) % slides.length),
+    [slides.length]
+  );
+  const goToSlide = useCallback(
+    (index: number) => setCurrentSlide(index),
+    []
+  );
+
+  // Honour reduced-motion: don't auto-rotate.
+  useEffect(() => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setIsAutoPlaying(false);
+    }
+  }, []);
+
+  // Pause auto-play when the browser tab is hidden.
+  useEffect(() => {
+    const onVis = () => setTabVisible(!document.hidden);
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
 
   // Auto-play functionality
   useEffect(() => {
-    if (!isAutoPlaying) return;
-
-    const interval = setInterval(() => {
-      setCurrentSlide((prev) => (prev + 1) % slides.length);
-    }, 5000);
-
+    if (!isAutoPlaying || !tabVisible) return;
+    const interval = setInterval(nextSlide, 5000);
     return () => clearInterval(interval);
-  }, [isAutoPlaying, slides.length]);
+  }, [isAutoPlaying, tabVisible, nextSlide]);
 
-  const nextSlide = () => {
-    setCurrentSlide((prev) => (prev + 1) % slides.length);
+  // Keyboard navigation (ignored while typing in a field).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (
+        t &&
+        (t.tagName === "INPUT" ||
+          t.tagName === "TEXTAREA" ||
+          t.tagName === "SELECT" ||
+          t.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === "ArrowRight") nextSlide();
+      else if (e.key === "ArrowLeft") prevSlide();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [nextSlide, prevSlide]);
+
+  // Keep the sliding tab indicator aligned with the active tab.
+  useEffect(() => {
+    const measure = () => {
+      const el = tabsRef.current[currentSlide];
+      if (el) setIndicator({ left: el.offsetLeft, width: el.offsetWidth });
+    };
+    measure();
+    const raf = requestAnimationFrame(measure);
+    window.addEventListener("resize", measure);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("resize", measure);
+    };
+  }, [currentSlide]);
+
+  // Touch swipe support
+  const onTouchStart = (e: React.TouchEvent) => {
+    touchStartX.current = e.touches[0].clientX;
+  };
+  const onTouchEnd = (e: React.TouchEvent) => {
+    if (touchStartX.current === null) return;
+    const dx = e.changedTouches[0].clientX - touchStartX.current;
+    if (Math.abs(dx) > 50) {
+      if (dx < 0) nextSlide();
+      else prevSlide();
+    }
+    touchStartX.current = null;
   };
 
-  const prevSlide = () => {
-    setCurrentSlide((prev) => (prev - 1 + slides.length) % slides.length);
-  };
-
-  const goToSlide = (index: number) => {
-    setCurrentSlide(index);
-  };
   return (
     <div className="container mx-auto px-6 py-0">
       <div
@@ -81,16 +139,26 @@ const CarouselContent = memo(() => {
         onMouseLeave={() => setIsAutoPlaying(true)}
       >
         {/* Navigation Tabs */}
-        <div className="flex border-b border-gray-200 bg-gray-50">
+        <div
+          className="relative flex border-b border-gray-200 bg-gray-50"
+          role="tablist"
+          aria-label="Portfolio sections"
+        >
           {slides.map((slide, index) => {
             const Icon = slide.icon;
+            const active = currentSlide === index;
             return (
               <button
                 key={slide.id}
+                ref={(el) => {
+                  tabsRef.current[index] = el;
+                }}
                 onClick={() => goToSlide(index)}
-                className={`flex-1 flex items-center justify-center space-x-2 py-4 px-6 font-medium transition-all duration-200 ${
-                  currentSlide === index
-                    ? "bg-white text-blue-600 border-b-2 border-blue-600 shadow-sm"
+                role="tab"
+                aria-selected={active}
+                className={`flex-1 flex items-center justify-center space-x-2 py-4 px-6 font-medium transition-colors duration-200 ${
+                  active
+                    ? "text-blue-600"
                     : "text-gray-600 hover:text-blue-600 hover:bg-white"
                 }`}
               >
@@ -99,16 +167,29 @@ const CarouselContent = memo(() => {
               </button>
             );
           })}
+          {/* Sliding active indicator */}
+          <div
+            className="absolute bottom-0 h-0.5 bg-gradient-to-r from-blue-500 to-purple-500 transition-all duration-300 ease-out"
+            style={{ left: indicator.left, width: indicator.width }}
+          />
         </div>
 
         {/* Carousel Content */}
-        <div className="relative min-h-[600px] overflow-hidden">
+        <div
+          className="relative min-h-[600px] overflow-hidden"
+          onTouchStart={onTouchStart}
+          onTouchEnd={onTouchEnd}
+        >
           <div
             className="flex transition-transform duration-500 ease-in-out h-full"
             style={{ transform: `translateX(-${currentSlide * 100}%)` }}
           >
             {slides.map((slide) => (
-              <div key={slide.id} className="w-full flex-shrink-0 p-8 md:p-12">
+              <div
+                key={slide.id}
+                className="w-full flex-shrink-0 p-8 md:p-12"
+                role="tabpanel"
+              >
                 <div className="h-full flex items-center justify-center">
                   {slide.content}
                 </div>
@@ -119,13 +200,15 @@ const CarouselContent = memo(() => {
           {/* Navigation Arrows */}
           <button
             onClick={prevSlide}
-            className="absolute left-4 top-1/2 transform -translate-y-1/2 w-12 h-12 bg-gray-100 shadow-lg rounded-full flex items-center justify-center text-gray-600 hover:text-blue-600 hover:shadow-xl transition-all duration-200 z-10"
+            aria-label="Previous section"
+            className="absolute left-4 top-1/2 transform -translate-y-1/2 w-12 h-12 bg-white shadow-lg rounded-full flex items-center justify-center text-gray-600 hover:text-blue-600 hover:shadow-xl hover:scale-110 transition-all duration-200 z-10"
           >
             <ChevronLeft className="w-6 h-6" />
           </button>
           <button
             onClick={nextSlide}
-            className="absolute right-4 top-1/2 transform -translate-y-1/2 w-12 h-12 bg-gray-100 shadow-lg rounded-full flex items-center justify-center text-gray-600 hover:text-blue-600 hover:shadow-xl transition-all duration-200 z-10"
+            aria-label="Next section"
+            className="absolute right-4 top-1/2 transform -translate-y-1/2 w-12 h-12 bg-white shadow-lg rounded-full flex items-center justify-center text-gray-600 hover:text-blue-600 hover:shadow-xl hover:scale-110 transition-all duration-200 z-10"
           >
             <ChevronRight className="w-6 h-6" />
           </button>
@@ -133,14 +216,15 @@ const CarouselContent = memo(() => {
 
         {/* Progress Indicators */}
         <div className="flex justify-center space-x-2 p-6 bg-gray-50">
-          {slides.map((_, index) => (
+          {slides.map((slide, index) => (
             <button
-              key={index}
+              key={slide.id}
               onClick={() => goToSlide(index)}
-              className={`w-3 h-3 rounded-full transition-all duration-200 ${
+              aria-label={`Go to ${slide.title}`}
+              className={`h-3 rounded-full transition-all duration-300 ${
                 currentSlide === index
-                  ? "bg-blue-600 scale-110"
-                  : "bg-gray-300 hover:bg-gray-400"
+                  ? "w-8 bg-gradient-to-r from-blue-500 to-purple-500"
+                  : "w-3 bg-gray-300 hover:bg-gray-400"
               }`}
             />
           ))}
